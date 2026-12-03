@@ -9,6 +9,9 @@
     "."
   ],
   "themes": ["https://downloads.wordpress.org/theme/storefront.zip"],
+  "config": {
+    "WP_MEMORY_LIMIT": "256M"
+  },
   "env": {
     "tests": {
       "port": 8899,
