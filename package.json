@@ -23,7 +23,7 @@
 		"prettier": "^3.6.2"
 	},
 	"overrides": {
-		"serialize-javascript": "^7.0.5",
+		"serialize-javascript": "^7.1.4",
 		"@wp-playground/storage": {
 			"isomorphic-git": "~1.38.10"
 		}
