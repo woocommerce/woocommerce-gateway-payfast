@@ -177,7 +177,7 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 	}
 
 	/**
-	 * An unavailable validation response asks Payfast to retry without applying a payment.
+	 * An unavailable validation response will return an HTTP error without applying a payment.
 	 *
 	 * @dataProvider data_unavailable_validation_responses
 	 *
@@ -185,12 +185,12 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 	 * @param string   $response_body Response body.
 	 * @return void
 	 */
-	public function test_unavailable_validation_asks_payfast_to_retry( ?int $response_code, string $response_body ): void {
+	public function test_unavailable_validation_returns_http_error( ?int $response_code, string $response_body ): void {
 		if ( null === $response_code ) {
 			add_filter(
 				'pre_http_request',
 				static function ( $preempt, $args, $url ) {
-					if ( false === $preempt && false !== strpos( $url, self::VALIDATE_PATH ) ) {
+					if ( false === $preempt && str_contains( $url, self::VALIDATE_PATH ) ) {
 						return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
 					}
 					return $preempt;

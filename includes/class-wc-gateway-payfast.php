@@ -947,7 +947,7 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 						$this->id === $order->get_payment_method() &&
 						$order->has_status( 'pending' ) &&
 						'' !== $order_key &&
-						$order->get_order_key() === $order_key
+						$order->key_is_valid( $order_key )
 					) {
 						$order->add_order_note( __( 'The payment notification could not be verified with Payfast.', 'woocommerce-gateway-payfast' ) );
 					}
@@ -2319,7 +2319,7 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 
 		$this->itn_validation_unavailable = 200 !== (int) $response_code || ! in_array( $response_body, array( 'VALID', 'INVALID' ), true );
 		if ( $this->itn_validation_unavailable ) {
-			$error = is_wp_error( $response ) ? $response->get_error_message() : sprintf( 'Unexpected validation response (HTTP %d).', $response_code );
+			$error = is_wp_error( $response ) ? '[' . $response->get_error_code() . '] ' . $response->get_error_message() : sprintf( 'Unexpected validation response (HTTP %s).', $response_code );
 			$this->log( 'Payfast ITN validation failed: ' . $error );
 			return false;
 		}
