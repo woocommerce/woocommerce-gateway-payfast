@@ -1178,7 +1178,7 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 
 				if ( $old_token === $token ) {
 					// The ITN carries the token that is already stored, so do not cancel it.
-					$this->log( 'Possible ITN replay detected, Payfast token already stored on Subscription: ' . self::get_order_prop( reset( $subscriptions ), 'id' ) );
+					$this->log( 'ITN token matches the stored Payfast token, skipping cancellation on Subscription: ' . self::get_order_prop( reset( $subscriptions ), 'id' ) );
 				} else {
 					// Renewal flag is set to true, so we need to cancel previous token since we will create a new one.
 					$this->log( 'Cancel previous subscriptions with token ' . $old_token );
