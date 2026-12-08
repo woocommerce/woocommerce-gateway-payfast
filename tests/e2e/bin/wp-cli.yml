@@ -1,2 +1,5 @@
 apache_modules:
   - mod_rewrite
+# WP-CLI 3 loads wp-admin before `wp plugin` and `wp theme` commands, so
+# WooCommerce's setup wizard redirect fires and exits them before they run.
+context: cli
