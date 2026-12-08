@@ -6,7 +6,7 @@
  */
 
 /**
- * WC_Gateway_PayFast::handle_itn_request() and validate_response_data() tests.
+ * ITN callback, payment handling, and validation tests.
  */
 class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 
@@ -18,6 +18,7 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 	private const DEFAULT_PAYMENT_ID = '1234567';
 	private const DEFAULT_AMOUNT_FEE = '-2.30';
 	private const DEFAULT_AMOUNT_NET = '97.70';
+	private const VALIDATION_NOTE    = 'The payment notification could not be verified with Payfast.';
 
 	/**
 	 * Build signed ITN data for an order, as Payfast would post it.
@@ -63,6 +64,34 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 	}
 
 	/**
+	 * Dispatch the ITN callback and record the status requested from WordPress.
+	 *
+	 * @param array $data Signed ITN payload.
+	 * @return int
+	 */
+	private function dispatch_itn( array $data ): int {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Preserve the original test state.
+		$original_post = $_POST;
+		$status        = 0;
+		$record_status = static function ( $header, $code ) use ( &$status ) {
+			$status = $code;
+			return $header;
+		};
+		add_filter( 'status_header', $record_status, 10, 2 );
+
+		try {
+			$_POST = wp_slash( $data );
+			// phpcs:ignore WooCommerce.Commenting.CommentHooks.MissingHookComment -- Exercise the existing callback registration.
+			do_action( 'woocommerce_api_wc_gateway_payfast' );
+		} finally {
+			$_POST = $original_post;
+			remove_filter( 'status_header', $record_status, 10 );
+		}
+
+		return $status;
+	}
+
+	/**
 	 * A valid COMPLETE ITN pays the order and stores the Payfast fee and net amount.
 	 *
 	 * @return void
@@ -72,7 +101,7 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 		$order       = $this->create_order();
 		$actions_ran = did_action( 'woocommerce_payfast_handle_itn_payment_complete' );
 
-		$this->gateway->handle_itn_request( $this->build_itn_data( $order ) );
+		$this->assertSame( 200, $this->dispatch_itn( $this->build_itn_data( $order ) ) );
 
 		$order = wc_get_order( $order->get_id() );
 		$this->assertTrue( $order->is_paid() );
@@ -110,7 +139,7 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 
 		$data                 = $this->build_itn_data( $order );
 		$data['amount_gross'] = '1.00';
-		$this->gateway->handle_itn_request( $data );
+		$this->assertSame( 200, $this->dispatch_itn( $data ) );
 
 		$this->assertFalse( wc_get_order( $order->get_id() )->is_paid() );
 		$this->assertCount( 0, $this->http_requests );
@@ -125,9 +154,107 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 		$this->mock_payfast_validation( 'INVALID' );
 		$order = $this->create_order();
 
-		$this->gateway->handle_itn_request( $this->build_itn_data( $order ) );
+		$this->assertSame( 200, $this->dispatch_itn( $this->build_itn_data( $order ) ) );
 
 		$this->assertFalse( wc_get_order( $order->get_id() )->is_paid() );
+		$this->assertSame( array(), wc_get_order_notes( array( 'order_id' => $order->get_id() ) ) );
+	}
+
+	/**
+	 * Responses that cannot prove or disprove an ITN.
+	 *
+	 * @return array[]
+	 */
+	public static function data_unavailable_validation_responses(): array {
+		return array(
+			'timeout'           => array( null, '' ),
+			'HTTP 403'          => array( 403, '<html>Forbidden</html>' ),
+			'HTTP 503'          => array( 503, 'VALID' ),
+			'empty body'        => array( 200, '' ),
+			'whitespace body'   => array( 200, " \r\n" ),
+			'unrecognized body' => array( 200, 'VALID=1' ),
+		);
+	}
+
+	/**
+	 * An unavailable validation response will return an HTTP error without applying a payment.
+	 *
+	 * @dataProvider data_unavailable_validation_responses
+	 *
+	 * @param int|null $response_code HTTP status code, or null for a transport error.
+	 * @param string   $response_body Response body.
+	 * @return void
+	 */
+	public function test_unavailable_validation_returns_http_error( ?int $response_code, string $response_body ): void {
+		if ( null === $response_code ) {
+			add_filter(
+				'pre_http_request',
+				static function ( $preempt, $args, $url ) {
+					if ( false === $preempt && str_contains( $url, self::VALIDATE_PATH ) ) {
+						return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+					}
+					return $preempt;
+				},
+				10,
+				3
+			);
+		} else {
+			$this->mock_http_response( self::VALIDATE_PATH, $response_code, $response_body );
+		}
+		$order       = $this->create_order();
+		$actions_ran = did_action( 'woocommerce_payfast_handle_itn_payment_complete' );
+
+		$this->assertSame( 503, $this->dispatch_itn( $this->build_itn_data( $order ) ) );
+
+		$order = wc_get_order( $order->get_id() );
+		$this->assertSame( 'pending', $order->get_status() );
+		$this->assertNull( $order->get_date_paid() );
+		$this->assertSame( '', $order->get_transaction_id() );
+		$this->assertSame( '', $order->get_meta( 'payfast_amount_fee' ) );
+		$this->assertSame( '', $order->get_meta( 'payfast_amount_net' ) );
+		$this->assertSame( $actions_ran, did_action( 'woocommerce_payfast_handle_itn_payment_complete' ) );
+		$notes = wc_get_order_notes(
+			array(
+				'order_id' => $order->get_id(),
+				'type'     => 'internal',
+			)
+		);
+		$this->assertSame( array( self::VALIDATION_NOTE ), wp_list_pluck( $notes, 'content' ) );
+	}
+
+	/**
+	 * A retryable validation error cannot add a note to an order with a different key.
+	 *
+	 * @return void
+	 */
+	public function test_unavailable_validation_does_not_add_note_to_unmatched_order(): void {
+		$order = $this->create_order();
+		$data  = $this->build_itn_data( $order, array( 'custom_str1' => 'wc_order_wrongkey' ) );
+
+		$this->assertSame( 503, $this->dispatch_itn( $data ) );
+		$this->assertSame( array(), wc_get_order_notes( array( 'order_id' => $order->get_id() ) ) );
+	}
+
+	/**
+	 * An initial validation failure leaves the next delivery free to complete the payment.
+	 *
+	 * @return void
+	 */
+	public function test_valid_itn_replay_completes_payment_after_validation_failure(): void {
+		$order = $this->create_order();
+		$data  = $this->build_itn_data( $order );
+
+		// The bootstrap blocks unmocked HTTP requests.
+		$this->assertSame( 503, $this->dispatch_itn( $data ) );
+		$this->assertSame( 200, $this->dispatch_itn( array_merge( $data, array( 'signature' => 'invalid' ) ) ) );
+		$this->assertFalse( wc_get_order( $order->get_id() )->is_paid() );
+
+		$this->mock_payfast_validation( "VALID\r\n" );
+		$this->assertSame( 200, $this->dispatch_itn( $data ) );
+
+		$order = wc_get_order( $order->get_id() );
+		$this->assertTrue( $order->is_paid() );
+		$this->assertSame( self::DEFAULT_PAYMENT_ID, $order->get_transaction_id() );
 	}
 
 	/**
@@ -155,7 +282,7 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 		$this->mock_payfast_validation();
 		$order = $this->create_order();
 
-		$this->gateway->handle_itn_request( $this->build_itn_data( $order, $overrides ) );
+		$this->assertSame( 200, $this->dispatch_itn( $this->build_itn_data( $order, $overrides ) ) );
 
 		$order = wc_get_order( $order->get_id() );
 		$this->assertFalse( $order->is_paid() );
