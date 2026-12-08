@@ -1678,8 +1678,8 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 
 		$this->log(
 			sprintf(
-				'Cancellation request for Payfast token %s for subscription %d sent to Payfast',
-				sanitize_key( $token ), // Should be a hyphen separated alphanumeric string.
+				'Sending cancellation request for Payfast token %s for subscription %d',
+				sanitize_text_field( $token ),
 				$subscription->get_id()
 			)
 		);
