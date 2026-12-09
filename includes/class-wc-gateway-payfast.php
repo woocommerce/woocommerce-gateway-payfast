@@ -124,6 +124,20 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 	private $is_filtering_currency = false;
 
 	/**
+	 * Whether the validation request ended without a definitive Payfast response.
+	 *
+	 * @var bool
+	 */
+	private $itn_validation_unavailable = false;
+
+	/**
+	 * HTTP status to send for the current ITN callback.
+	 *
+	 * @var int
+	 */
+	private $itn_response_status = 200;
+
+	/**
 	 * Constructor
 	 */
 	public function __construct() {
@@ -846,11 +860,13 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 	 * @since 1.0.0
 	 */
 	public function check_itn_response() {
+		$this->itn_response_status = 200;
+
 		// phpcs:ignore.WordPress.Security.NonceVerification.Missing
 		$this->handle_itn_request( stripslashes_deep( $_POST ) );
 
-		// Notify Payfast that information has been received.
-		header( 'HTTP/1.0 200 OK' );
+		// Payfast retries the notification when it receives a non-200 response.
+		status_header( $this->itn_response_status );
 		flush();
 	}
 
@@ -911,12 +927,34 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 
 		// Verify data received.
 		if ( ! $payfast_error ) {
+			// An override may reject the data without calling the parent validator.
+			$this->itn_validation_unavailable = false;
+
 			$this->log( 'Verify data received' );
 			$validation_data = $data;
 			unset( $validation_data['signature'] );
+
 			$has_valid_response_data = $this->validate_response_data( $validation_data );
 
 			if ( ! $has_valid_response_data ) {
+				if ( $this->itn_validation_unavailable ) {
+					$this->itn_response_status = 503;
+
+					// Only write to an identifiable pending Payfast order while validation is incomplete.
+					if (
+						$order instanceof WC_Order &&
+						'shop_order' === $order->get_type() &&
+						$this->id === $order->get_payment_method() &&
+						$order->has_status( 'pending' ) &&
+						'' !== $order_key &&
+						$order->key_is_valid( $order_key )
+					) {
+						$order->add_order_note( __( 'The payment notification could not be verified with Payfast.', 'woocommerce-gateway-payfast' ) );
+					}
+
+					return;
+				}
+
 				$payfast_error         = true;
 				$payfast_error_message = PF_ERR_BAD_ACCESS;
 			}
@@ -2287,6 +2325,7 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 		$this->log( 'Params = ' . print_r( $post_data, true ) );
 
 		if ( ! is_array( $post_data ) ) {
+			$this->itn_validation_unavailable = false;
 			return false;
 		}
 
@@ -2299,25 +2338,19 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			)
 		);
 
-		if ( is_wp_error( $response ) || empty( $response['body'] ) ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_print_r -- used for logging.
-			$this->log( "Response error:\n" . print_r( $response, true ) );
+		$response_code = wp_remote_retrieve_response_code( $response );
+		$response_body = wp_remote_retrieve_body( $response );
+		$response_body = is_string( $response_body ) ? trim( $response_body ) : '';
+
+		$this->itn_validation_unavailable = 200 !== (int) $response_code || ! in_array( $response_body, array( 'VALID', 'INVALID' ), true );
+		if ( $this->itn_validation_unavailable ) {
+			$error = is_wp_error( $response ) ? '[' . $response->get_error_code() . '] ' . $response->get_error_message() : sprintf( 'Unexpected validation response (HTTP %s).', $response_code );
+			$this->log( 'Payfast ITN validation failed: ' . $error );
 			return false;
 		}
 
-		parse_str( $response['body'], $parsed_response );
-
-		$response = $parsed_response;
-
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_print_r -- used for logging.
-		$this->log( "Response:\n" . print_r( $response, true ) );
-
-		// Interpret Response.
-		if ( is_array( $response ) && in_array( 'VALID', array_keys( $response ), true ) ) {
-			return true;
-		} else {
-			return false;
-		}
+		$this->log( 'Response: ' . $response_body );
+		return 'VALID' === $response_body;
 	}
 
 	/**
