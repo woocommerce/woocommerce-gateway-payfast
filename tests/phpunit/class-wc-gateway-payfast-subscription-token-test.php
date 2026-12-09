@@ -14,8 +14,8 @@ class WC_Gateway_PayFast_Subscription_Token_Test extends WC_Payfast_Unit_Test_Ca
 
 	private const API_URL       = 'https://api.payfast.co.za/';
 	private const VALIDATE_PATH = '/eng/query/validate';
-	private const OLD_TOKEN     = 'old-token-0000-1111';
-	private const NEW_TOKEN     = 'new-token-2222-3333';
+	private const OLD_TOKEN     = 'Old-Token-0000-1111';
+	private const NEW_TOKEN     = 'New-Token-2222-3333';
 
 	/**
 	 * Messages the gateway logged during the test.
