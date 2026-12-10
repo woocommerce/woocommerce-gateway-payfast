@@ -14,6 +14,8 @@
  * - The ITN sender DNS fallback switched off, so no test makes a real DNS lookup by accident.
  *   The bootstrap's HTTP block does not cover gethostbynamel(). A test of that fallback must
  *   filter woocommerce_gateway_payfast_valid_ip_hostnames itself and pre-fill the lookup cache.
+ * - No orders are treated as subscriptions by the wcs_* stubs. Tests must register mock
+ *   subscriptions using {@see WC_Payfast_Test_Subscriptions}.
  */
 abstract class WC_Payfast_Unit_Test_Case extends WP_UnitTestCase {
 
@@ -90,6 +92,9 @@ abstract class WC_Payfast_Unit_Test_Case extends WP_UnitTestCase {
 	public function tear_down(): void {
 		unset( $_SERVER['REMOTE_ADDR'], $_SERVER['HTTP_X_FORWARDED_FOR'] );
 		$_SERVER = array_merge( $_SERVER, $this->server_backup ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+
+		// Ensure that static state is cleared after every test.
+		WC_Payfast_Test_Subscriptions::reset();
 
 		parent::tear_down();
 	}
