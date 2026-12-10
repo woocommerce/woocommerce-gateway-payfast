@@ -4,6 +4,7 @@
 import {
 	changeCurrency,
 	editPayfastSetting,
+	emptyCart,
 	fillBillingDetails,
 	getOrderSubscriptions,
 	goToOrderEditPage,
@@ -46,6 +47,8 @@ test.describe( 'Verify Payfast Multiple Subscriptions Payment Process - @foundat
 
 	test( 'Checkout Block: Verify multiple subscriptions payment', async () => {
 		test.slow();
+
+		await emptyCart( {page: checkoutBlock} );
 
 		let waitForURL;
 
@@ -93,6 +96,8 @@ test.describe( 'Verify Payfast Multiple Subscriptions Payment Process - @foundat
 
 	test( 'Checkout Page: Verify multiple subscription records payment', async () => {
 		test.slow();
+
+		await emptyCart( {page: checkoutBlock} );
 
 		let waitForURL;
 
@@ -148,6 +153,8 @@ test.describe( 'Verify Payfast Multiple Subscriptions Payment Process - @foundat
 
 	test( 'Checkout Page: Verify multiple subscription records renewal payment', async () => {
 		test.slow();
+
+		await emptyCart( {page: checkoutPage} );
 
 		const subscriptionIdsForRenewal = await getActiveSubscriptionIdsForRenewal( {page: checkoutPage, count: 2} );
 		expect( subscriptionIdsForRenewal ).toHaveLength( 2 );

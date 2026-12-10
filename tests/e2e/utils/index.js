@@ -32,6 +32,43 @@ export async function changeCurrency( {page, currency} ) {
 }
 
 /**
+ * Empty the cart using the mini cart.
+ *
+ * @param {Page} page The Playwright page object.
+ * @return {Promise<void>}
+ */
+export async function emptyCart( {page} ) {
+	await page.goto( '/shop/' );
+
+	const cart = await page.locator( '.wc-block-mini-cart' );
+
+	const showMiniCartButton = await cart.getByRole( 'button', {name: 'Number of items in the cart:'});
+	if ( showMiniCartButton.getAttribute( 'aria-label' ) === 'Number of items in the cart: 0' ) {
+		console.log( 'Cart is already empty' );
+		return;
+	}
+
+	await showMiniCartButton.click();
+
+	const cartDrawer = await page.locator('.wp-block-woocommerce-mini-cart-contents');
+	expect( cartDrawer ).toBeVisible();
+
+	const initialRemoveButtons = await cartDrawer.getByRole('button', {name:/^Remove .+ from cart$/});
+	const initialRemoveButtonsCount = initialRemoveButtons.length;
+	let removedCount = 0;
+
+	while ( removedCount < initialRemoveButtonsCount ) {
+		const firstRemoveButton = await cartDrawer.getByRole('button', {name:/^Remove .+ from cart$/}).first();
+		await firstRemoveButton.click();
+		await page.waitForLoadState('networkidle');
+		removedCount++;
+	}
+
+	const closeCartButton = await cartDrawer.getByRole('button', {name:'Close'});
+	await closeCartButton.click();
+}
+
+/**
  * Go to the payfast settings page
  * @param {Page} page
  * @return {Promise<void>}
