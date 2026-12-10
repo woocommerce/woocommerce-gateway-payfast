@@ -153,6 +153,18 @@ export async function clearEmailLogs( {page} ) {
 }
 
 /**
+ * Go to the email log page, and ensure that the upsell dialog does not mask the page.
+ *
+ * @param {Page} page The Playwright page object.
+ * @return {Promise<void>}
+ */
+export async function goToEmailLogPage( {page} ) {
+	// Ensure we don't see the upsell dialog.
+	await page.localStorage.setItem( 'emaillog_upsell_timestamp', Math.floor( ( Date.now() / 1000 ) - 20 ).toString() );
+	await page.goto( '/wp-admin/admin.php?page=email-log' );
+}
+
+/**
  * Clear WooCommerce Logs
  *
  * @param {Page} page
