@@ -67,6 +67,20 @@ No, but to open a Payfast account, you’ll need a South African bank account to
 
 == Changelog ==
 
+= 1.7.10 - 2026-12-10 =
+* Fix - Prevent replayed ITN requests from cancelling a valid subscription token.
+* Fix - Let Payfast retry payment notifications when validation is unavailable.
+* Dev - Add unit test infrastructure and basic unit tests.
+* Dev - Add a "Test the build" comment with preview links to pull requests.
+* Dev - Fix the E2E cancelled-payment tests for WooCommerce 11.2.
+* Dev - Declare GPLv3 in the plugin header and composer.json.
+* Dev - Add license.txt with the GPL-3.0 text and the project notice.
+* Dev - Add SECURITY.md with the security policy and contact.
+* Dev - Upgrade @wordpress/env to 12.
+* Dev - Update npm dependencies to patch security advisories.
+* Dev - Bump WordPress "Tested up to" version 7.2.
+* Dev - Bump WooCommerce "tested up to" version 11.4.
+
 = 1.7.9 - 2026-10-07 =
 * Fix - Only users who can manage options can view or change the Payfast credentials and sandbox mode.
 * Fix - Only accept Payfast payments and renewals for orders in South African Rand (ZAR).
