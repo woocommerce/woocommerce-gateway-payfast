@@ -7,6 +7,7 @@ import {
 	clearEmailLogs,
 	clearWooCommerceLogs,
 	editPayfastSetting,
+	goToEmailLogPage,
 	gotoPayfastSettingPage,
 	processOneTimeOrderWithBlockCheckout,
 	verifyOrderStatusIsProcessing
@@ -200,7 +201,7 @@ test.describe( 'Verify payfast setting - @foundational', async () => {
 		await verifyOrderStatusIsProcessing( {page: adminPage, orderId: orderID} );
 
 		// Verify: zero email sent.
-		await adminPage.goto( '/wp-admin/admin.php?page=email-log' );
+		await goToEmailLogPage( {page: adminPage} );
 		emailLogRows = await adminPage.locator( "#the-list tr", {
 			hasText: 'Payfast ITN on your site',
 		} );
@@ -234,7 +235,7 @@ test.describe( 'Verify payfast setting - @foundational', async () => {
 		await verifyOrderStatusIsProcessing( {page: adminPage, orderId: orderID} );
 
 		// Verify: email sent.
-		await adminPage.goto( '/wp-admin/admin.php?page=email-log' );
+		await goToEmailLogPage( {page: adminPage} );
 		emailLogRows = await adminPage.locator( "#the-list tr", {
 			hasText: 'Payfast ITN on your site',
 		} );

@@ -6,7 +6,14 @@ import { addOneOrMoreProductToCart } from '@woocommerce/e2e-utils-playwright';
 /**
  * Internal dependencies
  */
-import {changeCurrency, clearEmailLogs, editPayfastSetting, fillBillingDetails, goToOrderEditPage} from '../../utils';
+import {
+	changeCurrency,
+	clearEmailLogs,
+	editPayfastSetting,
+	fillBillingDetails,
+	goToEmailLogPage,
+	goToOrderEditPage,
+} from '../../utils';
 import {customer, payfastSandboxCredentials} from "../../config";
 
 /**
@@ -75,7 +82,7 @@ test.describe( 'Verify Payfast One-Time Payment Process - @foundational', async 
 		await expect(await orderStatus.evaluate( el => el.value )).toBe('wc-processing');
 
 		// Verify: email sent.
-		await adminPage.goto( '/wp-admin/admin.php?page=email-log' );
+		await goToEmailLogPage( {page: adminPage} );
 		const emailLogRows = await adminPage.locator( "#the-list tr", {
 			hasText: 'Your woocommerce-gateway-payfast order has been received!',
 		} );

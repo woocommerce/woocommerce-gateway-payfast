@@ -1,21 +1,27 @@
 const {loadConfig} = require( '@wordpress/env/lib/config' );
 const {defineConfig, devices} = require( '@playwright/test' );
 
+async function getBaseUrl() {
+	if ( process.env.BASE_E2E_URL ) {
+		return process.env.BASE_E2E_URL;
+	}
+
+	// Get Base URL from wp-env.
+	const wpEnvConfig = await loadConfig( './' );
+
+	if ( wpEnvConfig?.env?.tests?.port && wpEnvConfig?.env?.tests?.config?.WP_SITEURL ) {
+		return wpEnvConfig.env.tests.config.WP_SITEURL;
+	}
+
+	return 'http://localhost';
+}
+
 /**
  * @see https://playwright.dev/docs/test-configuration
  */
 module.exports = (
 	async () => {
-		// Get Base URL from wp-env.
-		const wpEnvConfig = await loadConfig( './' );
-		let baseUrl = 'http://localhost';
-		if ( wpEnvConfig ) {
-			const port = wpEnvConfig.env.tests.port || null;
-
-			if ( port ) {
-				baseUrl = wpEnvConfig.env.tests.config.WP_SITEURL;
-			}
-		}
+		const baseUrl = await getBaseUrl();
 
 		return defineConfig( {
 			testDir: './specs',

@@ -20,7 +20,13 @@ add_filter(
 	function ( $result, $args, $url ) {
 		// Check if the request is for the PayFast webhook data validation.
 		if ( strpos( $url, 'sandbox.payfast.co.za/eng/query/validate' ) !== false ) {
-			return array( 'body' => 'VALID' );
+			return array(
+				'body'     => 'VALID',
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+			);
 		}
 
 		// Fake PayFast subscription API requests for scheduled renewals.
