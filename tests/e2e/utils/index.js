@@ -40,32 +40,78 @@ export async function changeCurrency( {page, currency} ) {
 export async function emptyCart( {page} ) {
 	await page.goto( '/shop/' );
 
-	const cart = await page.locator( '.wc-block-mini-cart' );
+	const miniCartLocator = page.locator( '.wc-block-mini-cart' );
+	const siteHeaderCartLocator = page.locator( '.site-header-cart' );
+	const cart = await miniCartLocator.or( siteHeaderCartLocator );
 
-	const showMiniCartButton = await cart.getByRole( 'button', {name: 'Number of items in the cart:'});
-	if ( showMiniCartButton.getAttribute( 'aria-label' ) === 'Number of items in the cart: 0' ) {
-		console.log( 'Cart is already empty' );
-		return;
+	expect( cart ).toBeVisible();
+
+	const isMiniCartVisible = await miniCartLocator.isVisible();
+	if ( isMiniCartVisible ) {
+		const showMiniCartButton = await cart.getByRole( 'button', {name: 'Number of items in the cart:'});
+		if ( showMiniCartButton.getAttribute( 'aria-label' ) === 'Number of items in the cart: 0' ) {
+			// Cart is already empty.
+			return;
+		}
+
+		await showMiniCartButton.click();
+
+		const cartDrawer = await page.locator('.wp-block-woocommerce-mini-cart-contents');
+		expect( cartDrawer ).toBeVisible();
+
+		const initialRemoveButtons = await cartDrawer.getByRole('button', {name:/^Remove .+ from cart$/});
+		const initialRemoveButtonsCount = initialRemoveButtons.length;
+		let removedCount = 0;
+
+		while ( removedCount < initialRemoveButtonsCount ) {
+			const firstRemoveButton = await cartDrawer.getByRole('button', {name:/^Remove .+ from cart$/}).first();
+			await firstRemoveButton.click();
+			await page.waitForLoadState('networkidle');
+			removedCount++;
+		}
+
+		const closeCartButton = await cartDrawer.getByRole('button', {name:'Close'});
+		await closeCartButton.click();
+	} else {
+		const cartItemCount = await getCartHeaderItemCount( {siteHeaderCartLocator} );
+		if ( cartItemCount === 0 ) {
+			return;
+		}
+
+		for ( let i = 0; i < cartItemCount; i++ ) {
+			// Hover over the cart to show the cart contents.
+			await siteHeaderCartLocator.hover();
+
+			const removeButton = await siteHeaderCartLocator.getByRole( 'button', {name: /^Remove .+ from cart$/i } ).last();
+			await removeButton.click();
+			await page.waitForLoadState('networkidle');
+
+			if ( 0 === await getCartHeaderItemCount( {siteHeaderCartLocator} ) ){
+				return;
+			}
+
+			await siteHeaderCartLocator.blur();
+		}
 	}
+}
 
-	await showMiniCartButton.click();
-
-	const cartDrawer = await page.locator('.wp-block-woocommerce-mini-cart-contents');
-	expect( cartDrawer ).toBeVisible();
-
-	const initialRemoveButtons = await cartDrawer.getByRole('button', {name:/^Remove .+ from cart$/});
-	const initialRemoveButtonsCount = initialRemoveButtons.length;
-	let removedCount = 0;
-
-	while ( removedCount < initialRemoveButtonsCount ) {
-		const firstRemoveButton = await cartDrawer.getByRole('button', {name:/^Remove .+ from cart$/}).first();
-		await firstRemoveButton.click();
-		await page.waitForLoadState('networkidle');
-		removedCount++;
+/**
+ * Helper function to get the item count from the cart in the classic site header.
+ *
+ * @param {Locator} siteHeaderCartLocator The locator for the site header cart.
+ * @returns {Promise<{number}>} The item count.
+ */
+async function getCartHeaderItemCount( {siteHeaderCartLocator} ) {
+	const itemCountEl = await siteHeaderCartLocator.getByText( /^\d+ items?$/ );
+	const itemCountText = await itemCountEl.textContent();
+	if ( ! itemCountText ) {
+		return 0;
 	}
-
-	const closeCartButton = await cartDrawer.getByRole('button', {name:'Close'});
-	await closeCartButton.click();
+	const match = itemCountText.match( /^(\d+) item/ );
+	if ( ! match ) {
+		return 0;
+	}
+	return parseInt( match[1], 10 );
 }
 
 /**
