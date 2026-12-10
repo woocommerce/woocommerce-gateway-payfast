@@ -61,6 +61,8 @@ tests_add_filter( 'setup_theme', 'wc_payfast_tests_install_woocommerce' );
 
 require $_tests_dir . '/includes/bootstrap.php';
 require __DIR__ . '/includes/class-wc-payfast-test-signature.php';
+require __DIR__ . '/includes/class-wc-payfast-test-subscriptions.php';
+require __DIR__ . '/includes/wcs-function-stubs.php';
 require __DIR__ . '/includes/class-wc-payfast-unit-test-case.php';
 
 // WP_UnitTestCase restores hooks to a snapshot taken before the first test. A gateway first constructed
