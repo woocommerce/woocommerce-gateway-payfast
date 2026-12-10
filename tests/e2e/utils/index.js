@@ -345,14 +345,16 @@ export async function fillBillingDetails(
 	if (isBlock) {
 		return blockFillBillingDetails(page, customerBillingDetails);
 	}
+	const billingSection = await page.locator( '.woocommerce-billing-fields' );
+
 	// The postcode label and required fields depend on the country, so set it first.
-	await page.locator( '#billing_country' ).selectOption( customerBillingDetails.country );
-	await page.getByLabel( 'First name' ).fill( customerBillingDetails.firstname );
-	await page.getByLabel( 'Last name' ).fill( customerBillingDetails.lastname );
-	await page.getByLabel( 'Street address' ).fill( customerBillingDetails.addressfirstline );
-	await page.getByLabel( 'Town / City' ).fill( customerBillingDetails.city );
-	await page.getByLabel( 'Postcode / ZIP' ).fill( customerBillingDetails.postcode );
-	await page.getByLabel( 'Phone' ).fill( customerBillingDetails.phone );
+	await billingSection.locator( '#billing_country' ).selectOption( customerBillingDetails.country );
+	await billingSection.getByLabel( 'First name' ).fill( customerBillingDetails.firstname );
+	await billingSection.getByLabel( 'Last name' ).fill( customerBillingDetails.lastname );
+	await billingSection.getByLabel( 'Street address' ).fill( customerBillingDetails.addressfirstline );
+	await billingSection.getByLabel( 'Town / City' ).fill( customerBillingDetails.city );
+	await billingSection.getByLabel( 'Postcode / ZIP' ).fill( customerBillingDetails.postcode );
+	await billingSection.getByLabel( 'Phone' ).fill( customerBillingDetails.phone );
 }
 
 /**
