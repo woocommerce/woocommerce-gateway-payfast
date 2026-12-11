@@ -38,80 +38,36 @@ export async function changeCurrency( {page, currency} ) {
  * @return {Promise<void>}
  */
 export async function emptyCart( {page} ) {
-	await page.goto( '/shop/' );
+	const initialUrl = page.url();
 
-	const miniCartLocator = page.locator( '.wc-block-mini-cart' );
-	const siteHeaderCartLocator = page.locator( '.site-header-cart' );
-	const cart = await miniCartLocator.or( siteHeaderCartLocator );
+	try {
+		await page.goto( '/cart/' );
 
-	expect( cart ).toBeVisible();
+		const emptyCartBlock = page.locator( '.wp-block-woocommerce-empty-cart-block' );
+		const removeItemButton = page.getByRole( 'button', {name: /^Remove .+ from cart$/} );
 
-	const isMiniCartVisible = await miniCartLocator.isVisible();
-	if ( isMiniCartVisible ) {
-		const showMiniCartButton = await cart.getByRole( 'button', {name: 'Number of items in the cart:'});
-		if ( showMiniCartButton.getAttribute( 'aria-label' ) === 'Number of items in the cart: 0' ) {
-			// Cart is already empty.
-			return;
+		// While the cart loads, the block shows placeholder rows with the same class.
+		// The remove button is only shown for active rows, so use that as a filter.
+		const cartItemRows = page
+			.locator( '.wp-block-woocommerce-cart-line-items-block .wc-block-cart-items__row' )
+			.filter( {has: removeItemButton} );
+
+		// Ensure we have an empty cart or active item rows.
+		await expect( emptyCartBlock.or( cartItemRows ).first() ).toBeVisible();
+
+		let remainingItems = await cartItemRows.count();
+		while ( remainingItems > 0 ) {
+			await cartItemRows.first().locator( removeItemButton ).click();
+			remainingItems--;
+
+			// Wait until the removal is complete and the active rows are rendered.
+			await expect( cartItemRows ).toHaveCount( remainingItems );
 		}
 
-		await showMiniCartButton.click();
-
-		const cartDrawer = await page.locator('.wp-block-woocommerce-mini-cart-contents');
-		expect( cartDrawer ).toBeVisible();
-
-		const initialRemoveButtons = await cartDrawer.getByRole('button', {name:/^Remove .+ from cart$/});
-		const initialRemoveButtonsCount = initialRemoveButtons.length;
-		let removedCount = 0;
-
-		while ( removedCount < initialRemoveButtonsCount ) {
-			const firstRemoveButton = await cartDrawer.getByRole('button', {name:/^Remove .+ from cart$/}).first();
-			await firstRemoveButton.click();
-			await page.waitForLoadState('networkidle');
-			removedCount++;
-		}
-
-		const closeCartButton = await cartDrawer.getByRole('button', {name:'Close'});
-		await closeCartButton.click();
-	} else {
-		const cartItemCount = await getCartHeaderItemCount( {siteHeaderCartLocator} );
-		if ( cartItemCount === 0 ) {
-			return;
-		}
-
-		for ( let i = 0; i < cartItemCount; i++ ) {
-			// Hover over the cart to show the cart contents.
-			await siteHeaderCartLocator.hover();
-
-			const removeButton = await siteHeaderCartLocator.getByRole( 'button', {name: /^Remove .+ from cart$/i } ).last();
-			await removeButton.click();
-			await page.waitForLoadState('networkidle');
-
-			if ( 0 === await getCartHeaderItemCount( {siteHeaderCartLocator} ) ){
-				return;
-			}
-
-			await siteHeaderCartLocator.blur();
-		}
+		await expect( emptyCartBlock ).toBeVisible();
+	} finally {
+		await page.goto( initialUrl );
 	}
-}
-
-/**
- * Helper function to get the item count from the cart in the classic site header.
- *
- * @param {Locator} siteHeaderCartLocator The locator for the site header cart.
- * @returns {Promise<{number}>} The item count.
- */
-async function getCartHeaderItemCount( {siteHeaderCartLocator} ) {
-	const itemCountEl = await siteHeaderCartLocator.getByText( /^\d+ items?$/ );
-	const itemCountText = await itemCountEl.textContent();
-	if ( ! itemCountText ) {
-		return 0;
-	}
-	const match = itemCountText.match( /^(\d+) item/ );
-	if ( ! match ) {
-		return 0;
-	}
-	return parseInt( match[1], 10 );
 }
 
 /**
