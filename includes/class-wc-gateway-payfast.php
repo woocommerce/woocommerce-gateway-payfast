@@ -654,6 +654,12 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			return;
 		}
 
+		// Disallow checkout-draft orders - they are still mutable.
+		if ( $order->has_status( 'checkout-draft' ) ) {
+			wc_print_notice( esc_html__( 'This order is not available for payment. Please go back to checkout to finalise the order.', 'woocommerce-gateway-payfast' ), 'error' );
+			return;
+		}
+
 		$site_name = html_entity_decode( get_bloginfo( 'name' ), ENT_QUOTES, get_bloginfo( 'charset' ) );
 		// Construct variables for post.
 		$this->data_to_send = array(
@@ -887,16 +893,14 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_print_r -- debug info for logging.
 		$this->log( 'Payfast Data: ' . print_r( $data, true ) );
 
-		$payfast_error  = false;
-		$payfast_done   = false;
-		$debug_email    = $this->get_option( 'debug_email', get_option( 'admin_email' ) );
-		$session_id     = $data['custom_str1'];
-		$vendor_name    = get_bloginfo( 'name', 'display' );
-		$vendor_url     = home_url( '/' );
-		$order_id       = absint( $data['custom_str3'] );
-		$order_key      = wc_clean( $session_id );
-		$order          = wc_get_order( $order_id );
-		$original_order = $order;
+		$payfast_error = false;
+		$payfast_done  = false;
+		$debug_email   = $this->get_option( 'debug_email', get_option( 'admin_email' ) );
+		$session_id    = $data['custom_str1'];
+		$vendor_name   = get_bloginfo( 'name', 'display' );
+		$vendor_url    = home_url( '/' );
+		$order_id      = absint( $data['custom_str3'] );
+		$order_key     = wc_clean( $session_id );
 
 		if ( false === $data ) {
 			$payfast_error         = true;
@@ -940,6 +944,8 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 				if ( $this->itn_validation_unavailable ) {
 					$this->itn_response_status = 503;
 
+					$order = wc_get_order( $order_id );
+
 					// Only write to an identifiable pending Payfast order while validation is incomplete.
 					if (
 						$order instanceof WC_Order &&
@@ -959,6 +965,10 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 				$payfast_error_message = PF_ERR_BAD_ACCESS;
 			}
 		}
+
+		// Load the order after we've completed the validation call.
+		$order          = wc_get_order( $order_id );
+		$original_order = $order;
 
 		/**
 		 * Handle Changing Payment Method.
@@ -1017,20 +1027,32 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			// the ITN request comes as a result of a renewal submission request.
 			$description = json_decode( $data['item_description'] );
 
+			$is_renewal_order_missing = false;
+
 			if ( ! empty( $description->renewal_order_id ) ) {
 				$renewal_order = wc_get_order( $description->renewal_order_id );
 				if ( ! empty( $renewal_order ) && function_exists( 'wcs_order_contains_renewal' ) && wcs_order_contains_renewal( $renewal_order ) ) {
 					$order = $renewal_order;
+				} else {
+					$is_renewal_order_missing = true;
 				}
 			}
 
-			// Check order amount.
-			if ( ! $this->amounts_equal( $data['amount_gross'], self::get_order_prop( $order, 'order_total' ) ) ) {
+			if ( $is_renewal_order_missing || $this->is_subscription( $order ) ) {
+				$payfast_error         = true;
+				$payfast_error_message = PF_ERR_ORDER_INVALID;
+				$note_reason           = $is_renewal_order_missing ? 'no_order' : 'subscription';
+				$this->maybe_add_unapplied_payment_note( $original_order, $order_key, $data, $note_reason );
+			} elseif ( ! $this->amounts_equal( $data['amount_gross'], self::get_order_prop( $order, 'order_total' ) ) ) {
 				$payfast_error         = true;
 				$payfast_error_message = PF_ERR_AMOUNT_MISMATCH;
 			} elseif ( ! $this->is_order_currency_supported( $order ) ) {
 				$payfast_error         = true;
 				$payfast_error_message = PF_ERR_CURRENCY_MISMATCH;
+			} elseif ( 'checkout-draft' === self::get_order_prop( $order, 'status' ) ) {
+				// Reject draft orders as they can be changed.
+				$payfast_error         = true;
+				$payfast_error_message = PF_ERR_ORDER_NOT_PLACED;
 			} elseif ( strcasecmp( $data['custom_str1'], self::get_order_prop( $original_order, 'order_key' ) ) !== 0 ) {
 				// Check session ID.
 				$payfast_error         = true;
@@ -1144,6 +1166,63 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			. PHP_EOL . 'End ITN call'
 			. PHP_EOL . '----------'
 		);
+	}
+
+	/**
+	 * Add a note to the order if the payment was completed at Payfast, but could not be applied to the order.
+	 *
+	 * @since 1.7.11
+	 *
+	 * @param WC_Order|false $order     The order object, when available.
+	 * @param string         $order_key Order key.
+	 * @param array          $data      ITN data.
+	 * @param string         $reason    The reason for the unapplied payment. Must be one of 'no_order' or 'subscription'.
+	 * @return void
+	 */
+	private function maybe_add_unapplied_payment_note( $order, $order_key, $data, string $reason ): void {
+		// Check we have the types we expect.
+		if (
+			! $order instanceof WC_Order
+			|| ! is_string( $order_key )
+			|| ! is_array( $data )
+		) {
+			return;
+		}
+
+		// Check the order key and payment status.
+		if (
+			! $order->key_is_valid( $order_key )
+			|| 'complete' !== strtolower( $data['payment_status'] ?? '' )
+		) {
+			return;
+		}
+
+		$payfast_transaction_id = $data['pf_payment_id'] ?? '(unknown)';
+		$payfast_amount         = $data['amount_gross'] ?? '(unknown)';
+
+		if ( 'no_order' === $reason ) {
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: Payfast payment ID 2: payment amount */
+					esc_html__( 'Payfast payment %1$s of %2$s was not applied: the order it was charged for could not be found.', 'woocommerce-gateway-payfast' ),
+					esc_html( $payfast_transaction_id ),
+					esc_html( $payfast_amount )
+				)
+			);
+			return;
+		}
+
+		if ( 'subscription' === $reason ) {
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: Payfast payment ID, 2: payment amount */
+					esc_html__( 'Payfast payment %1$s of %2$s for this subscription was not applied: we could not link it to a renewal order.', 'woocommerce-gateway-payfast' ),
+					esc_html( $payfast_transaction_id ),
+					esc_html( $payfast_amount )
+				)
+			);
+			return;
+		}
 	}
 
 	/**
@@ -1402,15 +1481,14 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			return false;
 		}
 
+		// Note that we query for the subscription token meta in this first query,
+		// and then check the payment method in the loop below, as HPOS and legacy storage
+		// don't store the payment method in the same place.
 		$subscriptions = wcs_get_subscriptions(
 			array(
 				'subscriptions_per_page' => -1,
 				'subscription_status'    => array( 'active', 'on-hold' ),
 				'meta_query'             => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-					array(
-						'key'   => '_payment_method',
-						'value' => $this->id,
-					),
 					array(
 						'key'   => '_payfast_subscription_token',
 						'value' => $token,
@@ -1420,7 +1498,8 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 		);
 
 		foreach ( $subscriptions as $active_subscription ) {
-			if ( $active_subscription->get_id() !== $subscription->get_id() ) {
+			// Check that we have a different subscription and that the payment method is still using Payfast.
+			if ( $active_subscription->get_id() !== $subscription->get_id() && $this->id === $active_subscription->get_payment_method() ) {
 				return true;
 			}
 		}
@@ -1844,6 +1923,7 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 		define( 'PF_ERR_ORDER_ID_MISMATCH', esc_html__( 'Order ID mismatch', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_ORDER_INVALID', esc_html__( 'This order ID is invalid', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_ORDER_NUMBER_MISMATCH', esc_html__( 'Order Number mismatch', 'woocommerce-gateway-payfast' ) );
+		define( 'PF_ERR_ORDER_NOT_PLACED', esc_html__( 'This order has not been placed yet', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_ORDER_PROCESSED', esc_html__( 'This order has already been processed', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_PDT_FAIL', esc_html__( 'PDT query failed', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_PDT_TOKEN_MISSING', esc_html__( 'PDT token not present in URL', 'woocommerce-gateway-payfast' ) );

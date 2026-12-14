@@ -318,6 +318,78 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 	}
 
 	/**
+	 * A Blocks checkout draft can still be changed by the customer, so an ITN for one is rejected.
+	 *
+	 * @return void
+	 */
+	public function test_itn_for_checkout_draft_order_is_rejected(): void {
+		$this->mock_payfast_validation();
+		$order = $this->create_order( array( 'status' => 'checkout-draft' ) );
+
+		$this->gateway->handle_itn_request( $this->build_itn_data( $order ) );
+
+		$order = wc_get_order( $order->get_id() );
+		$this->assertFalse( $order->is_paid() );
+		$this->assertSame( 'checkout-draft', $order->get_status() );
+	}
+
+	/**
+	 * Change an order while Payfast is validating an ITN for it.
+	 *
+	 * @param int   $order_id Order ID.
+	 * @param array $props    Order properties to save during the validation request.
+	 * @return void
+	 */
+	private function change_order_during_validation( int $order_id, array $props ): void {
+		add_filter(
+			'pre_http_request',
+			function ( $preempt, $args, $url ) use ( $order_id, $props ) {
+				if ( false !== strpos( $url, self::VALIDATE_PATH ) ) {
+					$order = wc_get_order( $order_id );
+					$order->set_props( $props );
+					$order->save();
+				}
+				return $preempt;
+			},
+			5,
+			3
+		);
+	}
+
+	/**
+	 * Order changes made while Payfast validates the ITN, which the order data was checked against.
+	 *
+	 * @return array[]
+	 */
+	public static function data_order_changes_during_validation(): array {
+		return array(
+			'total changed'       => array( array( 'total' => '200.00' ) ),
+			'reverted to a draft' => array( array( 'status' => 'checkout-draft' ) ),
+		);
+	}
+
+	/**
+	 * The order is checked as it is after Payfast's validation request, not as it was when the ITN arrived,
+	 * so a change made during that request cannot slip through.
+	 *
+	 * @dataProvider data_order_changes_during_validation
+	 *
+	 * @param array $props Order properties changed during validation.
+	 * @return void
+	 */
+	public function test_itn_checks_order_as_it_is_after_validation( array $props ): void {
+		$this->mock_payfast_validation();
+		$order = $this->create_order();
+		$data  = $this->build_itn_data( $order );
+		$this->change_order_during_validation( $order->get_id(), $props );
+
+		$this->gateway->handle_itn_request( $data );
+
+		$this->assertCount( 1, $this->http_requests );
+		$this->assertFalse( wc_get_order( $order->get_id() )->is_paid() );
+	}
+
+	/**
 	 * Non-complete payment statuses and the order status each one leads to.
 	 *
 	 * @return array[]
@@ -394,6 +466,234 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 		$this->gateway->handle_itn_request( $this->build_itn_data( $order ) );
 
 		$this->assertTrue( wc_get_order( $order->get_id() )->is_paid() );
+	}
+
+	/**
+	 * Get the notes on an order that report a Payfast payment that could not be applied.
+	 *
+	 * @param WC_Order    $order            The order.
+	 * @param string|null $expect_note_type The type of note the original order should get, or null if no specific note is expected.
+	 * @return string[] Note contents.
+	 * @throws InvalidArgumentException If the note type is invalid.
+	 */
+	private function get_unapplied_payment_notes( WC_Order $order, ?string $expect_note_type = null ): array {
+		$notes = wc_get_order_notes( array( 'order_id' => $order->get_id() ) );
+
+		$subscription_note_check = function ( $content ) {
+			return str_contains( $content, 'for this subscription was not applied: we could not link it to a renewal order.' );
+		};
+		$no_order_note_check     = function ( $content ) {
+			return str_contains( $content, 'was not applied: the order it was charged for could not be found.' );
+		};
+
+		if ( null === $expect_note_type ) {
+			$filter_function = function ( $content ) use ( $subscription_note_check, $no_order_note_check ) {
+				return $subscription_note_check( $content ) || $no_order_note_check( $content );
+			};
+		} elseif ( 'no_order' === $expect_note_type ) {
+			$filter_function = $no_order_note_check;
+		} elseif ( 'subscription' === $expect_note_type ) {
+			$filter_function = $subscription_note_check;
+		} else {
+			throw new InvalidArgumentException( 'Invalid note type: ' . $expect_note_type ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+		}
+
+		return array_values(
+			array_filter(
+				wp_list_pluck( $notes, 'content' ),
+				$filter_function
+			)
+		);
+	}
+
+	/**
+	 * Verify that an ITN left the order unpaid, and that it got an unapplied payment note only when expected.
+	 *
+	 * @param WC_Order    $order            Order the ITN was for.
+	 * @param int         $actions_ran      Count of the payment complete action before the ITN.
+	 * @param string|null $expect_note_type The type of note the original order should get, or null if no note is expected.
+	 * @return void
+	 */
+	private function verify_itn_not_applied( WC_Order $order, int $actions_ran, ?string $expect_note_type ): void {
+		$order = wc_get_order( $order->get_id() );
+		$this->assertFalse( $order->is_paid() );
+		$this->assertSame( 'pending', $order->get_status() );
+		$this->assertSame( '', $order->get_transaction_id() );
+		$this->assertSame( $actions_ran, did_action( 'woocommerce_payfast_handle_itn_payment_complete' ) );
+
+		$unapplied_payment_notes = $this->get_unapplied_payment_notes( $order, $expect_note_type );
+		if ( null === $expect_note_type ) {
+			$this->assertSame( array(), $unapplied_payment_notes );
+			return;
+		}
+
+		$this->assertCount( 1, $unapplied_payment_notes );
+		$this->assertStringContainsString( self::DEFAULT_PAYMENT_ID, $unapplied_payment_notes[0] );
+		$this->assertStringContainsString( self::DEFAULT_ORDER_TOTAL, $unapplied_payment_notes[0] );
+	}
+
+	/**
+	 * Combine each case with the ITN variations that decide whether an unapplied payment note is added.
+	 * Only a complete payment with the right order key gets a note.
+	 *
+	 * @param array $cases Test case values, keyed by name.
+	 * @return array[] Each entry is the case value, the ITN overrides, and whether a note is expected.
+	 */
+	private static function with_unapplied_payment_note_cases( array $cases ): array {
+		$note_cases = array(
+			'payment complete' => array( array( 'payment_status' => 'COMPLETE' ), true ),
+			'payment pending'  => array( array( 'payment_status' => 'PENDING' ), false ),
+			'payment failed'   => array( array( 'payment_status' => 'FAILED' ), false ),
+			'wrong order key'  => array( array( 'custom_str1' => 'wc_order_wrongkey' ), false ),
+		);
+
+		$test_cases = array();
+		foreach ( $cases as $case_name => $case ) {
+			foreach ( $note_cases as $note_case_name => list( $itn_overrides, $expect_note ) ) {
+				$test_cases[ "{$case_name} - {$note_case_name}" ] = array( $case, $itn_overrides, $expect_note );
+			}
+		}
+		return $test_cases;
+	}
+
+	/**
+	 * Renewal order IDs that cannot be resolved to a renewal order. Subscriptions is not loaded in
+	 * the tests, so no order counts as a renewal order, whether it exists or not.
+	 *
+	 * @return array[]
+	 */
+	public static function provide_unresolvable_renewal_orders(): array {
+		return self::with_unapplied_payment_note_cases(
+			array(
+				'order that does not exist'     => 'missing',
+				'existing order, not a renewal' => 'existing',
+			)
+		);
+	}
+
+	/**
+	 * An ITN that specifies a renewal order that cannot be found should not be processed, and the
+	 * original order should get a note if the payment was complete.
+	 *
+	 * @dataProvider provide_unresolvable_renewal_orders
+	 *
+	 * @param string $renewal_order    Whether the renewal order ID points at a missing or an existing order.
+	 * @param array  $itn_overrides    ITN fields that differ from the defaults.
+	 * @param bool   $expect_note      Whether the original order should get a note.
+	 * @return void
+	 */
+	public function test_itn_for_unresolvable_renewal_order_is_rejected_and_maybe_gets_order_note( string $renewal_order, array $itn_overrides, bool $expect_note ): void {
+		$this->mock_payfast_validation();
+		$order       = $this->create_order();
+		$other_order = $this->create_order();
+		$renewal_id  = 'existing' === $renewal_order ? $other_order->get_id() : $other_order->get_id() + 1000;
+		$actions_ran = did_action( 'woocommerce_payfast_handle_itn_payment_complete' );
+
+		$itn_overrides['item_description'] = wp_json_encode( array( 'renewal_order_id' => $renewal_id ) );
+		$this->gateway->handle_itn_request( $this->build_itn_data( $order, $itn_overrides ) );
+
+		$this->verify_itn_not_applied( $order, $actions_ran, $expect_note ? 'no_order' : null );
+		$other_order = wc_get_order( $other_order->get_id() );
+		$this->assertFalse( $other_order->is_paid() );
+		$this->assertSame( 'pending', $other_order->get_status() );
+	}
+
+	/**
+	 * Get a mocked gateway that treats one order as a subscription via is_subscription().
+	 *
+	 * @param int $subscription_id ID of the order to treat as a subscription.
+	 * @return WC_Gateway_PayFast
+	 */
+	private function get_mock_gateway_with_subscription( int $subscription_id ): WC_Gateway_PayFast {
+		return new class( $this->gateway, $subscription_id ) extends WC_Gateway_PayFast {
+			/**
+			 * ID of the order to treat as a subscription.
+			 *
+			 * @var int
+			 */
+			private $subscription_id;
+
+			/**
+			 * Copy the state of an existing gateway, but don't run the parent constructor.
+			 *
+			 * @param WC_Gateway_PayFast $gateway         Gateway to copy.
+			 * @param int                $subscription_id ID of the order to treat as a subscription.
+			 */
+			public function __construct( WC_Gateway_PayFast $gateway, int $subscription_id ) {
+				foreach ( get_object_vars( $gateway ) as $name => $value ) {
+					$this->$name = $value;
+				}
+				$this->subscription_id = $subscription_id;
+			}
+
+			/**
+			 * Whether the order is the one treated as a subscription.
+			 *
+			 * @param WC_Order|int $order Order or order ID.
+			 * @return bool
+			 */
+			public function is_subscription( $order ) {
+				$order_id = $order instanceof WC_Order ? $order->get_id() : absint( $order );
+				return $order_id === $this->subscription_id;
+			}
+		};
+	}
+
+	/**
+	 * Item descriptions that give no usable renewal order ID.
+	 *
+	 * @return array[]
+	 */
+	public static function provide_subscription_itns_without_renewal_order_id(): array {
+		return self::with_unapplied_payment_note_cases(
+			array(
+				'description is not JSON' => 'New order from Test Store',
+				'empty renewal order ID'  => wp_json_encode( array( 'renewal_order_id' => 0 ) ),
+				'no renewal order ID'     => wp_json_encode( array( 'other' => 'value' ) ),
+			)
+		);
+	}
+
+	/**
+	 * An ITN for a subscription, rather than one of its orders, should not be processed, and the
+	 * subscription should get a note if the payment was complete.
+	 *
+	 * @dataProvider provide_subscription_itns_without_renewal_order_id
+	 *
+	 * @param string $item_description ITN item description.
+	 * @param array  $itn_overrides    ITN fields that differ from the defaults.
+	 * @param bool   $expect_note      Whether the original order should get a note.
+	 * @return void
+	 */
+	public function test_itn_for_subscription_without_renewal_order_is_rejected_and_maybe_gets_order_note( string $item_description, array $itn_overrides, bool $expect_note ): void {
+		$this->mock_payfast_validation();
+		$subscription = $this->create_order();
+		$gateway      = $this->get_mock_gateway_with_subscription( $subscription->get_id() );
+		$actions_ran  = did_action( 'woocommerce_payfast_handle_itn_payment_complete' );
+
+		// The ITN amount matches the order total, so only the subscription check can reject it.
+		$itn_overrides['item_description'] = $item_description;
+		$gateway->handle_itn_request( $this->build_itn_data( $subscription, $itn_overrides ) );
+
+		$this->verify_itn_not_applied( $subscription, $actions_ran, $expect_note ? 'subscription' : null );
+	}
+
+	/**
+	 * Control case for {@see test_itn_for_subscription_without_renewal_order_is_rejected_and_maybe_gets_order_note()}:
+	 * the same ITN is applied when the order is not a subscription, so the subscription check is what rejects it.
+	 *
+	 * @return void
+	 */
+	public function test_itn_for_order_that_is_not_subscription_is_applied_by_gateway_copy(): void {
+		$this->mock_payfast_validation();
+		$order   = $this->create_order();
+		$gateway = $this->get_mock_gateway_with_subscription( $order->get_id() + 1000 );
+
+		$gateway->handle_itn_request( $this->build_itn_data( $order ) );
+
+		$order = wc_get_order( $order->get_id() );
+		$this->assertTrue( $order->is_paid() );
+		$this->assertSame( array(), $this->get_unapplied_payment_notes( $order ) );
 	}
 
 	/**

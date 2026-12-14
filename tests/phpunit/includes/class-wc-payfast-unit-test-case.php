@@ -34,6 +34,11 @@ abstract class WC_Payfast_Unit_Test_Case extends WP_UnitTestCase {
 	const UNKNOWN_IP = '203.0.113.10';
 
 	/**
+	 * The default order total.
+	 */
+	protected const DEFAULT_ORDER_TOTAL = '100.00';
+
+	/**
 	 * Gateway under test.
 	 *
 	 * @var WC_Gateway_PayFast
@@ -263,7 +268,7 @@ abstract class WC_Payfast_Unit_Test_Case extends WP_UnitTestCase {
 				array(
 					'currency'           => 'ZAR',
 					'payment_method'     => 'payfast',
-					'total'              => '100.00',
+					'total'              => self::DEFAULT_ORDER_TOTAL,
 					'billing_first_name' => 'Thandi',
 					'billing_last_name'  => 'Nkosi',
 					'billing_email'      => 'thandi@example.com',

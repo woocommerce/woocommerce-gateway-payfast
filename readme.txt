@@ -4,7 +4,7 @@ Tags: credit card, payfast, payment request, woocommerce, automattic
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.7.10
+Stable tag: 1.7.11
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -66,6 +66,12 @@ Yes; a [Payfast merchant account](https://payfast.io/gateway-aggregator-selector
 No, but to open a Payfast account, you’ll need a South African bank account to pay your funds into.
 
 == Changelog ==
+
+= 1.7.11 - 2026-12-14 =
+* Fix - Prevent processing of draft orders from block checkout
+* Fix - Ensure check for other active subscriptions works in HPOS
+* Fix - Validate renewal order supplied by webhook
+* Dev - Update e2e tests to be more stable
 
 = 1.7.10 - 2026-12-10 =
 * Fix - Prevent replayed ITN requests from cancelling a valid subscription token.

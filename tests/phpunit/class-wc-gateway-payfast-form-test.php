@@ -162,4 +162,18 @@ class WC_Gateway_PayFast_Form_Test extends WC_Payfast_Unit_Test_Case {
 		$this->assertStringNotContainsString( '<form', $html );
 		$this->assertStringContainsString( 'South African Rand', $html );
 	}
+
+	/**
+	 * A Blocks checkout draft can still be changed by the customer, so it must not be sent to Payfast.
+	 *
+	 * @return void
+	 */
+	public function test_form_not_rendered_for_checkout_draft_order(): void {
+		$order = $this->create_order( array( 'status' => 'checkout-draft' ) );
+
+		$html = $this->render_form( $order );
+
+		$this->assertStringNotContainsString( '<form', $html );
+		$this->assertStringContainsString( 'not available for payment', $html );
+	}
 }
