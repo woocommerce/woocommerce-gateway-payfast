@@ -944,6 +944,8 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 				if ( $this->itn_validation_unavailable ) {
 					$this->itn_response_status = 503;
 
+					$order = wc_get_order( $order_id );
+
 					// Only write to an identifiable pending Payfast order while validation is incomplete.
 					if (
 						$order instanceof WC_Order &&
