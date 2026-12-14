@@ -318,6 +318,78 @@ class WC_Gateway_PayFast_ITN_Test extends WC_Payfast_Unit_Test_Case {
 	}
 
 	/**
+	 * A Blocks checkout draft can still be changed by the customer, so an ITN for one is rejected.
+	 *
+	 * @return void
+	 */
+	public function test_itn_for_checkout_draft_order_is_rejected(): void {
+		$this->mock_payfast_validation();
+		$order = $this->create_order( array( 'status' => 'checkout-draft' ) );
+
+		$this->gateway->handle_itn_request( $this->build_itn_data( $order ) );
+
+		$order = wc_get_order( $order->get_id() );
+		$this->assertFalse( $order->is_paid() );
+		$this->assertSame( 'checkout-draft', $order->get_status() );
+	}
+
+	/**
+	 * Change an order while Payfast is validating an ITN for it.
+	 *
+	 * @param int   $order_id Order ID.
+	 * @param array $props    Order properties to save during the validation request.
+	 * @return void
+	 */
+	private function change_order_during_validation( int $order_id, array $props ): void {
+		add_filter(
+			'pre_http_request',
+			function ( $preempt, $args, $url ) use ( $order_id, $props ) {
+				if ( false !== strpos( $url, self::VALIDATE_PATH ) ) {
+					$order = wc_get_order( $order_id );
+					$order->set_props( $props );
+					$order->save();
+				}
+				return $preempt;
+			},
+			5,
+			3
+		);
+	}
+
+	/**
+	 * Order changes made while Payfast validates the ITN, which the order data was checked against.
+	 *
+	 * @return array[]
+	 */
+	public static function data_order_changes_during_validation(): array {
+		return array(
+			'total changed'       => array( array( 'total' => '200.00' ) ),
+			'reverted to a draft' => array( array( 'status' => 'checkout-draft' ) ),
+		);
+	}
+
+	/**
+	 * The order is checked as it is after Payfast's validation request, not as it was when the ITN arrived,
+	 * so a change made during that request cannot slip through.
+	 *
+	 * @dataProvider data_order_changes_during_validation
+	 *
+	 * @param array $props Order properties changed during validation.
+	 * @return void
+	 */
+	public function test_itn_checks_order_as_it_is_after_validation( array $props ): void {
+		$this->mock_payfast_validation();
+		$order = $this->create_order();
+		$data  = $this->build_itn_data( $order );
+		$this->change_order_during_validation( $order->get_id(), $props );
+
+		$this->gateway->handle_itn_request( $data );
+
+		$this->assertCount( 1, $this->http_requests );
+		$this->assertFalse( wc_get_order( $order->get_id() )->is_paid() );
+	}
+
+	/**
 	 * Non-complete payment statuses and the order status each one leads to.
 	 *
 	 * @return array[]

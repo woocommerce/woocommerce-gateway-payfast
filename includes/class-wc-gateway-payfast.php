@@ -654,6 +654,12 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			return;
 		}
 
+		// Disallow checkout-draft orders - they are still mutable.
+		if ( $order->has_status( 'checkout-draft' ) ) {
+			wc_print_notice( esc_html__( 'This order is not available for payment. Please go back to checkout to finalise the order.', 'woocommerce-gateway-payfast' ), 'error' );
+			return;
+		}
+
 		$site_name = html_entity_decode( get_bloginfo( 'name' ), ENT_QUOTES, get_bloginfo( 'charset' ) );
 		// Construct variables for post.
 		$this->data_to_send = array(
@@ -887,16 +893,14 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_print_r -- debug info for logging.
 		$this->log( 'Payfast Data: ' . print_r( $data, true ) );
 
-		$payfast_error  = false;
-		$payfast_done   = false;
-		$debug_email    = $this->get_option( 'debug_email', get_option( 'admin_email' ) );
-		$session_id     = $data['custom_str1'];
-		$vendor_name    = get_bloginfo( 'name', 'display' );
-		$vendor_url     = home_url( '/' );
-		$order_id       = absint( $data['custom_str3'] );
-		$order_key      = wc_clean( $session_id );
-		$order          = wc_get_order( $order_id );
-		$original_order = $order;
+		$payfast_error = false;
+		$payfast_done  = false;
+		$debug_email   = $this->get_option( 'debug_email', get_option( 'admin_email' ) );
+		$session_id    = $data['custom_str1'];
+		$vendor_name   = get_bloginfo( 'name', 'display' );
+		$vendor_url    = home_url( '/' );
+		$order_id      = absint( $data['custom_str3'] );
+		$order_key     = wc_clean( $session_id );
 
 		if ( false === $data ) {
 			$payfast_error         = true;
@@ -959,6 +963,10 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 				$payfast_error_message = PF_ERR_BAD_ACCESS;
 			}
 		}
+
+		// Load the order after we've completed the validation call.
+		$order          = wc_get_order( $order_id );
+		$original_order = $order;
 
 		/**
 		 * Handle Changing Payment Method.
@@ -1031,6 +1039,10 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			} elseif ( ! $this->is_order_currency_supported( $order ) ) {
 				$payfast_error         = true;
 				$payfast_error_message = PF_ERR_CURRENCY_MISMATCH;
+			} elseif ( 'checkout-draft' === self::get_order_prop( $order, 'status' ) ) {
+				// Reject draft orders as they can be changed.
+				$payfast_error         = true;
+				$payfast_error_message = PF_ERR_ORDER_NOT_PLACED;
 			} elseif ( strcasecmp( $data['custom_str1'], self::get_order_prop( $original_order, 'order_key' ) ) !== 0 ) {
 				// Check session ID.
 				$payfast_error         = true;
@@ -1844,6 +1856,7 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 		define( 'PF_ERR_ORDER_ID_MISMATCH', esc_html__( 'Order ID mismatch', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_ORDER_INVALID', esc_html__( 'This order ID is invalid', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_ORDER_NUMBER_MISMATCH', esc_html__( 'Order Number mismatch', 'woocommerce-gateway-payfast' ) );
+		define( 'PF_ERR_ORDER_NOT_PLACED', esc_html__( 'This order has not been placed yet', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_ORDER_PROCESSED', esc_html__( 'This order has already been processed', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_PDT_FAIL', esc_html__( 'PDT query failed', 'woocommerce-gateway-payfast' ) );
 		define( 'PF_ERR_PDT_TOKEN_MISSING', esc_html__( 'PDT token not present in URL', 'woocommerce-gateway-payfast' ) );
