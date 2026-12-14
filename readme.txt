@@ -67,6 +67,12 @@ No, but to open a Payfast account, you’ll need a South African bank account to
 
 == Changelog ==
 
+= 1.7.11 - 2026-12-14 =
+* Fix - Prevent processing of draft orders from block checkout
+* Fix - Ensure check for other active subscriptions works in HPOS
+* Fix - Validate renewal order supplied by webhook
+* Dev - Update e2e tests to be more stable
+
 = 1.7.10 - 2026-12-10 =
 * Fix - Prevent replayed ITN requests from cancelling a valid subscription token.
 * Fix - Let Payfast retry payment notifications when validation is unavailable.
