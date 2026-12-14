@@ -1025,15 +1025,23 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			// the ITN request comes as a result of a renewal submission request.
 			$description = json_decode( $data['item_description'] );
 
+			$is_renewal_order_missing = false;
+
 			if ( ! empty( $description->renewal_order_id ) ) {
 				$renewal_order = wc_get_order( $description->renewal_order_id );
 				if ( ! empty( $renewal_order ) && function_exists( 'wcs_order_contains_renewal' ) && wcs_order_contains_renewal( $renewal_order ) ) {
 					$order = $renewal_order;
+				} else {
+					$is_renewal_order_missing = true;
 				}
 			}
 
-			// Check order amount.
-			if ( ! $this->amounts_equal( $data['amount_gross'], self::get_order_prop( $order, 'order_total' ) ) ) {
+			if ( $is_renewal_order_missing || $this->is_subscription( $order ) ) {
+				$payfast_error         = true;
+				$payfast_error_message = PF_ERR_ORDER_INVALID;
+				$note_reason           = $is_renewal_order_missing ? 'no_order' : 'subscription';
+				$this->maybe_add_unapplied_payment_note( $original_order, $order_key, $data, $note_reason );
+			} elseif ( ! $this->amounts_equal( $data['amount_gross'], self::get_order_prop( $order, 'order_total' ) ) ) {
 				$payfast_error         = true;
 				$payfast_error_message = PF_ERR_AMOUNT_MISMATCH;
 			} elseif ( ! $this->is_order_currency_supported( $order ) ) {
@@ -1156,6 +1164,63 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			. PHP_EOL . 'End ITN call'
 			. PHP_EOL . '----------'
 		);
+	}
+
+	/**
+	 * Add a note to the order if the payment was completed at Payfast, but could not be applied to the order.
+	 *
+	 * @since x.x.x
+	 *
+	 * @param WC_Order|false $order     The order object, when available.
+	 * @param string         $order_key Order key.
+	 * @param array          $data      ITN data.
+	 * @param string         $reason    The reason for the unapplied payment. Must be one of 'no_order' or 'subscription'.
+	 * @return void
+	 */
+	private function maybe_add_unapplied_payment_note( $order, $order_key, $data, string $reason ): void {
+		// Check we have the types we expect.
+		if (
+			! $order instanceof WC_Order
+			|| ! is_string( $order_key )
+			|| ! is_array( $data )
+		) {
+			return;
+		}
+
+		// Check the order key and payment status.
+		if (
+			! $order->key_is_valid( $order_key )
+			|| 'complete' !== strtolower( $data['payment_status'] ?? '' )
+		) {
+			return;
+		}
+
+		$payfast_transaction_id = $data['pf_payment_id'] ?? '(unknown)';
+		$payfast_amount         = $data['amount_gross'] ?? '(unknown)';
+
+		if ( 'no_order' === $reason ) {
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: Payfast payment ID 2: payment amount */
+					esc_html__( 'Payfast payment %1$s of %2$s was not applied: the order it was charged for could not be found.', 'woocommerce-gateway-payfast' ),
+					esc_html( $payfast_transaction_id ),
+					esc_html( $payfast_amount )
+				)
+			);
+			return;
+		}
+
+		if ( 'subscription' === $reason ) {
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: Payfast payment ID, 2: payment amount */
+					esc_html__( 'Payfast payment %1$s of %2$s for this subscription was not applied: we could not link it to a renewal order.', 'woocommerce-gateway-payfast' ),
+					esc_html( $payfast_transaction_id ),
+					esc_html( $payfast_amount )
+				)
+			);
+			return;
+		}
 	}
 
 	/**
