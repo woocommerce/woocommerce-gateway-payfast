@@ -1414,15 +1414,14 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 			return false;
 		}
 
+		// Note that we query for the subscription token meta in this first query,
+		// and then check the payment method in the loop below, as HPOS and legacy storage
+		// don't store the payment method in the same place.
 		$subscriptions = wcs_get_subscriptions(
 			array(
 				'subscriptions_per_page' => -1,
 				'subscription_status'    => array( 'active', 'on-hold' ),
 				'meta_query'             => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-					array(
-						'key'   => '_payment_method',
-						'value' => $this->id,
-					),
 					array(
 						'key'   => '_payfast_subscription_token',
 						'value' => $token,
@@ -1432,7 +1431,8 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 		);
 
 		foreach ( $subscriptions as $active_subscription ) {
-			if ( $active_subscription->get_id() !== $subscription->get_id() ) {
+			// Check that we have a different subscription and that the payment method is still using Payfast.
+			if ( $active_subscription->get_id() !== $subscription->get_id() && $this->id === $active_subscription->get_payment_method() ) {
 				return true;
 			}
 		}
