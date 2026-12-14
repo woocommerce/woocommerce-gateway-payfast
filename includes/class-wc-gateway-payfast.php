@@ -1169,7 +1169,7 @@ class WC_Gateway_PayFast extends WC_Payment_Gateway {
 	/**
 	 * Add a note to the order if the payment was completed at Payfast, but could not be applied to the order.
 	 *
-	 * @since x.x.x
+	 * @since 1.7.11
 	 *
 	 * @param WC_Order|false $order     The order object, when available.
 	 * @param string         $order_key Order key.
