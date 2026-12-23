@@ -41,3 +41,22 @@ gh secret list --app actions --repo=woocommerce/woocommerce-gateway-payfast
 
 - Add the `needs: e2e testing` label to the pull request; it will initiate the E2E test GitHub action to run tests against the PR.
 
+### Run the tests manually in CI
+
+Go to Actions, pick a workflow, and select **Run workflow**:
+
+- **E2E test** runs this suite (all specs, or only `@foundational`) against the WooCommerce, WordPress, and PHP versions you enter. The versions that were tested are listed in the job summary.
+- **Manual QIT** runs QIT's managed tests on a build of the selected branch, and by default also runs this suite against the same versions. It needs the `ORG_PARTNER_USER` and `ORG_PARTNER_SECRET` organization secrets.
+
+WooCommerce takes an exact release, including `-rc.N` and `-beta.N` ones. The `rc` alias works for QIT only, so turn off `extension-e2e` when using it.
+
+### Run other versions locally
+
+`configure-wp-env.js <php> <wp> <wc>` writes the versions to `.wp-env.override.json`. Pass `''` for PHP, or `latest` for WordPress or WooCommerce, to keep the default; `latest` also drops any override of that setting you added by hand.
+
+```bash
+./tests/e2e/bin/configure-wp-env.js 7.4 6.9.1 11.4.0-rc.1
+npm run env:start
+./tests/e2e/bin/configure-wp-env.js '' latest latest  # back to the defaults
+```
+
