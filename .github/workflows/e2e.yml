@@ -8,13 +8,62 @@ on:
     types: [ opened, synchronize, reopened, labeled ]
     branches:
       - trunk
+  workflow_dispatch:
+    inputs:
+      wc-version:
+        description: 'WooCommerce version: `latest`, or an exact release such as `11.4.0` or `11.4.0-rc.1`.'
+        type: string
+        default: 'latest'
+        required: true
+      wp-version:
+        description: 'WordPress version: `latest`, a release such as `6.9.1`, or `master` for WordPress trunk.'
+        type: string
+        default: 'latest'
+        required: true
+      php-version:
+        description: 'PHP version. `default` uses the wp-env default.'
+        type: choice
+        default: 'default'
+        options:
+          - 'default'
+          - '7.4'
+          - '8.0'
+          - '8.1'
+          - '8.2'
+          - '8.3'
+          - '8.4'
+      test-suite:
+        description: 'Tests to run.'
+        type: choice
+        default: 'full'
+        options:
+          - 'full'
+          - 'foundational'
+  # Lets other workflows (e.g. Manual QIT) run this suite with the same inputs.
+  workflow_call:
+    inputs:
+      wc-version:
+        type: string
+        default: 'latest'
+      wp-version:
+        type: string
+        default: 'latest'
+      php-version:
+        type: string
+        default: 'default'
+      test-suite:
+        type: string
+        default: 'full'
 
 jobs:
   e2e:
-    if: "${{ ( github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'needs: e2e testing') ) ||  github.event_name == 'push' }}"
+    # A called workflow sees its caller's event, so workflow_dispatch also
+    # covers runs started through workflow_call from a manual workflow.
+    if: "${{ ( github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'needs: e2e testing') ) ||  github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}"
     name: E2E Test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Manual runs may build an older PHP image and run the full suite.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 45 || 20 }}
     env:
       PAYFAST_MERCHANT_ID: ${{secrets.PAYFAST_MERCHANT_ID}}
       PAYFAST_MERCHANT_KEY: ${{secrets.PAYFAST_MERCHANT_KEY}}
@@ -61,8 +110,41 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.ORG_DOWNLOADS }}
 
+      # Skipped when nothing is overridden, so default runs use .wp-env.json as is.
+      - name: Set the PHP, WP and WC versions
+        if: ${{ github.event_name == 'workflow_dispatch' && ( inputs.php-version != 'default' || inputs.wp-version != 'latest' || inputs.wc-version != 'latest' ) }}
+        # Through env, not inline, so free-text inputs can't inject shell.
+        run: ./tests/e2e/bin/configure-wp-env.js "$PHP_VERSION" "$WP_VERSION" "$WC_VERSION"
+        env:
+          PHP_VERSION: ${{ inputs.php-version != 'default' && inputs.php-version || '' }}
+          WP_VERSION: ${{ inputs.wp-version }}
+          WC_VERSION: ${{ inputs.wc-version }}
+
       - name: Setup WP environment
         run: npm run env:start
+
+      - name: Log environment versions
+        run: |
+          {
+            echo '### Test environment'
+            echo '```'
+            echo "WordPress $(npx wp-env run tests-cli wp core version 2>/dev/null)"
+            npx wp-env run tests-cli php -r 'echo "PHP " . PHP_VERSION . PHP_EOL;' 2>/dev/null
+            npx wp-env run tests-cli wp plugin list --fields=name,status,version 2>/dev/null
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run E2E Test (manual)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          TEST_SUITE: ${{ inputs.test-suite }}
+        run: |
+          rm -rf ./tests/e2e/test-plugins/woocommerce-subscriptions/tests
+          if [ "$TEST_SUITE" = 'foundational' ]; then
+            npm run test:e2e-foundational
+          else
+            npm run test:e2e
+          fi
 
       - name: Run E2E Foundational Test
         id: payfast_e2e_tests
