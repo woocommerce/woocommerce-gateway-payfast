@@ -1,0 +1,201 @@
+name: Manual QIT
+
+on:
+  workflow_dispatch:
+    inputs:
+      wp-version:
+        description: 'WordPress version: `latest`, `rc`, or a release such as `6.9.1`. Applies to the Activation, WooCommerce E2E/API and PHPStan tests. With `rc`, the extension E2E run uses WordPress trunk.'
+        type: string
+        default: 'latest'
+        required: true
+      wc-version:
+        description: 'WooCommerce version: `latest`, `rc` (QIT only), or an exact release such as `11.4.0` or `11.4.0-rc.2`. Applies to the Activation, WooCommerce E2E/API and PHPStan tests. The extension E2E run needs `latest` or an exact release.'
+        type: string
+        default: 'latest'
+        required: true
+      php-version:
+        description: 'PHP version for the Activation, WooCommerce E2E/API and Validation tests and the extension E2E run. `default` uses the QIT and wp-env defaults.'
+        type: choice
+        default: 'default'
+        options:
+          - 'default'
+          - '7.4'
+          - '8.0'
+          - '8.1'
+          - '8.2'
+          - '8.3'
+          - '8.4'
+      qit-tests:
+        description: 'QIT tests to run.'
+        type: choice
+        default: 'Pre-Release Tests (Activation, WooCommerce E2E, WooCommerce API)'
+        options:
+          - 'Pre-Release Tests (Activation, WooCommerce E2E, WooCommerce API)'
+          - 'Code Quality Checks (Security, PHP Compatibility, PHPStan, Malware, Validation)'
+          - 'Activation'
+          - 'WooCommerce E2E'
+          - 'WooCommerce API'
+          - 'Security'
+          - 'PHP Compatibility'
+          - 'PHPStan'
+          - 'Malware'
+          - 'Validation'
+          - 'None'
+      extension-e2e:
+        description: "Also run this extension's own E2E suite (e2e.yml) against the same WordPress, WooCommerce and PHP versions."
+        type: boolean
+        default: true
+      qit-wait:
+        description: 'Wait for QIT results. Turn off to only enqueue the tests and read the results on the QIT dashboard.'
+        type: boolean
+        default: true
+      qit-report-url:
+        description: 'Print each QIT report URL in the job log and results artifact. QIT marks these URLs as sensitive.'
+        type: boolean
+        default: false
+
+run-name: Manual QIT - WP ${{ inputs.wp-version }}, WC ${{ inputs.wc-version }}, PHP ${{ inputs.php-version }} - ${{ inputs.qit-tests }}${{ inputs.extension-e2e && ' + extension E2E' || '' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ inputs.qit-tests != 'None' }}
+    name: Build package
+    uses: ./.github/workflows/generate-zip.yml
+
+  qit:
+    needs: build
+    name: QIT
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      NO_COLOR: 1
+      QIT_DISABLE_ONBOARDING: yes
+      # The WordPress.org slug, which differs from the repository name.
+      EXTENSION: woocommerce-payfast-gateway
+      # QIT calls the latest stable release `stable` and rejects `latest`.
+      QIT_WP_VERSION: ${{ ( inputs.wp-version == 'latest' || inputs.wp-version == '' ) && 'stable' || inputs.wp-version }}
+      QIT_WC_VERSION: ${{ ( inputs.wc-version == 'latest' || inputs.wc-version == '' ) && 'stable' || inputs.wc-version }}
+      QIT_PHP_VERSION: ${{ inputs.php-version != 'default' && inputs.php-version || '' }}
+      QIT_ASYNC: ${{ !inputs.qit-wait && '--async' || '' }}
+      QIT_REPORT_URL: ${{ inputs.qit-report-url && '--print-report-url' || '' }}
+
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: woocommerce-gateway-payfast
+
+      - name: Build plugin zip
+        run: mv woocommerce-gateway-payfast "$EXTENSION" && zip -r "$EXTENSION.zip" "$EXTENSION"
+
+      - name: Install QIT
+        run: composer require woocommerce/qit-cli
+
+      - name: Add partner
+        env:
+          QIT_USER: ${{ secrets.ORG_PARTNER_USER }}
+          QIT_TOKEN: ${{ secrets.ORG_PARTNER_SECRET }}
+        run: ./vendor/bin/qit partner:add --user="$QIT_USER" --qit_token="$QIT_TOKEN"
+
+      # QIT exits 0 on success, 1 on failure and 3 on warnings. Warnings are
+      # surfaced as annotations without failing the step; any other non-zero
+      # code (including CLI errors such as an unsupported version) fails it.
+      - name: Prepare QIT runner
+        id: runner
+        run: |
+          mkdir -p qit-results
+          cat > "$RUNNER_TEMP/run-qit.sh" <<'EOF'
+          #!/usr/bin/env bash
+          name="$1"
+          shift
+          ./vendor/bin/qit "$@" --zip="$EXTENSION.zip" ${QIT_ASYNC:+"$QIT_ASYNC"} ${QIT_REPORT_URL:+"$QIT_REPORT_URL"} -n 2>&1 | tee "qit-results/$name.txt"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -eq 3 ]; then
+            echo "::warning title=QIT $name::QIT reported warnings. See the step log."
+            exit 0
+          fi
+          exit "$code"
+          EOF
+          chmod +x "$RUNNER_TEMP/run-qit.sh"
+
+      - name: Activation
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && contains(inputs.qit-tests, 'Activation') }}
+        run: |
+          "$RUNNER_TEMP/run-qit.sh" activation run:activation "$EXTENSION" \
+            --wordpress_version="$QIT_WP_VERSION" \
+            --woocommerce_version="$QIT_WC_VERSION" \
+            ${QIT_PHP_VERSION:+--php_version="$QIT_PHP_VERSION"} \
+            --extension_set=compatibility
+
+      - name: WooCommerce E2E
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && contains(inputs.qit-tests, 'WooCommerce E2E') }}
+        run: |
+          "$RUNNER_TEMP/run-qit.sh" woo-e2e run:woo-e2e "$EXTENSION" \
+            --wordpress_version="$QIT_WP_VERSION" \
+            --woocommerce_version="$QIT_WC_VERSION" \
+            ${QIT_PHP_VERSION:+--php_version="$QIT_PHP_VERSION"} \
+            --extension_set=compatibility
+
+      - name: WooCommerce API
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && contains(inputs.qit-tests, 'WooCommerce API') }}
+        run: |
+          "$RUNNER_TEMP/run-qit.sh" woo-api run:woo-api "$EXTENSION" \
+            --wordpress_version="$QIT_WP_VERSION" \
+            --woocommerce_version="$QIT_WC_VERSION" \
+            ${QIT_PHP_VERSION:+--php_version="$QIT_PHP_VERSION"} \
+            --extension_set=compatibility
+
+      - name: Security
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && contains(inputs.qit-tests, 'Security') }}
+        run: '"$RUNNER_TEMP/run-qit.sh" security run:security "$EXTENSION"'
+
+      - name: PHP Compatibility
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && contains(inputs.qit-tests, 'PHP Compatibility') }}
+        run: '"$RUNNER_TEMP/run-qit.sh" phpcompatibility run:phpcompatibility "$EXTENSION"'
+
+      # PHPStan takes no PHP version.
+      - name: PHPStan
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && contains(inputs.qit-tests, 'PHPStan') }}
+        run: |
+          "$RUNNER_TEMP/run-qit.sh" phpstan run:phpstan "$EXTENSION" \
+            --wordpress_version="$QIT_WP_VERSION" \
+            --woocommerce_version="$QIT_WC_VERSION"
+
+      - name: Malware
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && contains(inputs.qit-tests, 'Malware') }}
+        run: '"$RUNNER_TEMP/run-qit.sh" malware run:malware "$EXTENSION"'
+
+      # Validation takes a PHP version but no WordPress or WooCommerce version.
+      - name: Validation
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && contains(inputs.qit-tests, 'Validation') }}
+        run: |
+          "$RUNNER_TEMP/run-qit.sh" validation run:validation "$EXTENSION" \
+            ${QIT_PHP_VERSION:+--php_version="$QIT_PHP_VERSION"}
+
+      - name: Upload QIT results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: qit-results
+          path: qit-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e:
+    if: ${{ inputs.extension-e2e }}
+    name: Extension E2E
+    uses: ./.github/workflows/e2e.yml
+    # The suite needs the Payfast sandbox credentials and the token that
+    # downloads WooCommerce Subscriptions.
+    secrets: inherit
+    with:
+      # wp-env has no WordPress RC source; trunk is what the `needs: WP RC test`
+      # label uses for release candidates too.
+      wp-version: ${{ inputs.wp-version == 'rc' && 'master' || inputs.wp-version }}
+      wc-version: ${{ inputs.wc-version }}
+      php-version: ${{ inputs.php-version }}
+      test-suite: 'full'
