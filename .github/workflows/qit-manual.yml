@@ -93,7 +93,7 @@ jobs:
         run: mv woocommerce-gateway-payfast "$EXTENSION" && zip -r "$EXTENSION.zip" "$EXTENSION"
 
       - name: Install QIT
-        run: composer require woocommerce/qit-cli
+        run: composer require woocommerce/qit-cli:^1.4
 
       - name: Add partner
         env:
