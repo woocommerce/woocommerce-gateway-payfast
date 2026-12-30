@@ -189,9 +189,11 @@ jobs:
     if: ${{ inputs.extension-e2e }}
     name: Extension E2E
     uses: ./.github/workflows/e2e.yml
-    # The suite needs the Payfast sandbox credentials and the token that
-    # downloads WooCommerce Subscriptions.
-    secrets: inherit
+    secrets:
+      PAYFAST_MERCHANT_ID: ${{ secrets.PAYFAST_MERCHANT_ID }}
+      PAYFAST_MERCHANT_KEY: ${{ secrets.PAYFAST_MERCHANT_KEY }}
+      PAYFAST_PASSPHRASE: ${{ secrets.PAYFAST_PASSPHRASE }}
+      ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
     with:
       # wp-env has no WordPress RC source; trunk is what the `needs: WP RC test`
       # label uses for release candidates too.

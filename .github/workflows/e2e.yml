@@ -54,6 +54,15 @@ on:
       test-suite:
         type: string
         default: 'full'
+    secrets:
+      PAYFAST_MERCHANT_ID:
+        required: true
+      PAYFAST_MERCHANT_KEY:
+        required: true
+      PAYFAST_PASSPHRASE:
+        required: true
+      ORG_DOWNLOADS:
+        required: true
 
 jobs:
   e2e:
