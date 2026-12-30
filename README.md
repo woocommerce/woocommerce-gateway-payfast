@@ -59,6 +59,17 @@ npm run phpcompat      # PHP compatibility check
 npm run lint:js        # ESLint on JS source
 ```
 
+### Testing other WooCommerce, WordPress, or PHP versions
+
+```bash
+# <php> <wp> <wc>: '' keeps the default PHP, `latest` keeps the default WP/WC.
+./tests/e2e/bin/configure-wp-env.js 7.4 latest 11.4.0-rc.1
+npm run env:start
+./tests/e2e/bin/configure-wp-env.js '' latest latest  # back to the defaults
+```
+
+In CI, run the **E2E test** or **Manual QIT** workflow from the Actions tab. See the [E2E README](tests/e2e/README.md#run-the-tests-manually-in-ci).
+
 ## How does it work?
 
 At checkout, customers are automatically taken to Payfast to pay for their orders. Once payment is complete, Payfast redirects them to your store to continue shopping.
