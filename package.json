@@ -24,6 +24,12 @@
 	},
 	"overrides": {
 		"serialize-javascript": "^7.1.4",
+		"@php-wasm/node": {
+			"ws": "^8.23.4"
+		},
+		"@php-wasm/xdebug-bridge": {
+			"ws": "^8.23.4"
+		},
 		"@wp-playground/storage": {
 			"isomorphic-git": "~1.38.10"
 		}
