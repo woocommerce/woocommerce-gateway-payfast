@@ -32,6 +32,9 @@
 		},
 		"@wp-playground/storage": {
 			"isomorphic-git": "~1.38.10"
+		},
+		"css-select": {
+			"domutils": "^4.1.0"
 		}
 	},
 	"scripts": {
